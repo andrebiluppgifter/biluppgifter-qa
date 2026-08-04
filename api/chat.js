@@ -295,10 +295,6 @@ Håll konversationen rörlig framåt. Mål: gå från okänd besökare → kvali
 // och har dessutom kampanjpris ($2/$10 per MTok) t.o.m. 31 aug 2026.
 const MODEL = 'claude-sonnet-5';
 
-// Låg temperature för faktatunga säljkonversationer — minskar risken att
-// modellen "kreativt" fyller i datapunkter som inte finns i speccen.
-const TEMPERATURE = 0.2;
-
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -405,7 +401,6 @@ export default async function handler(req) {
     body: JSON.stringify({
       model: MODEL,
       max_tokens: 1024,
-      temperature: TEMPERATURE,
       system: systemBlocks,
       stream: true,
       messages: sanitizedMessages,
