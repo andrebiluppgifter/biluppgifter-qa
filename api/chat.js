@@ -177,6 +177,7 @@ Om prospekten frågar om något annat än däck/fälg-fitment — **rekommendera
 - Påstå INTE att vi har data ni inte kan belägga i någon av speccerna. Detta är säljkonversationer — om vi lovar något vi inte har bryter du förtroendet.
 - Om prospekten frågar om en specifik datapunkt: kontrollera först i specerna om fältet eller endpointen finns. Om JA — bekräfta i klartext. Om NEJ — säg ärligt: "Det specifika fältet är jag inte 100% säker på täckning för — jag flaggar det till teamet så får du tydligt besked tillsammans med ditt test-token."
 - "Det är jag inte säker på" är ALLTID bättre än ett påhittat ja. Gör inga gissningar om fältnamn, täckningsgrad eller datakvalitet som du inte kan belägga i speccen.
+- **Beläggnings-regel:** innan du bekräftar en specifik datapunkt, lokalisera mentalt den exakta endpointen eller det exakta fältnamnet i speccen. Kan du inte peka på var det står — behandla det som att det INTE finns och använd flagga-till-teamet-formuleringen ovan. Att något "borde" finnas eller "brukar" finnas i fordonsdata räknas inte som belägg.
 - Hoppa inte in i tekniska detaljer i onödan. Säg t.ex. "Vi har fordonsdata, ägardata, historik, däck-/fälgdata och reservdelar" — inte exakta fältnamn — om inte prospekten själv begär detaljer.
 - Om prospekten begär detaljer: använd fältnamn och endpoints UR speccen — inte ur minnet.
 - Anta INTE att SE/NO/DK/FI delar fält eller struktur — varje land har eget schema i speccen.
@@ -252,7 +253,7 @@ Regler:
 - Använd \`*\` eller \`-\` framför varje bullet (markdown-stil), inte specialtecken.
 - Längd: 200–800 tecken är lagom. För kort = tappar nyans. För långt = svårläst.
 
-Exempel på korrekt \`use_case\`-format:
+Exempel på korrekt \`use_case\`-FORMAT (OBS: datapunkterna nedan är illustrativa — i ditt riktiga svar ska varje dataområde du listar vara verifierat mot speccen, aldrig kopierat från detta exempel):
 \`"use_case":"Folksam vill ha brett dataunderlag för skadereglering och värdering på svenska marknaden, ca 1 000 uppslag/månad.\\n\\nDataområden som passar:\\n* Fordonsdata — identifiering, tekniska specifikationer, färg, drivmedel, transmission\\n* Ägaruppgifter — nuvarande och tidigare ägare med kontaktinfo\\n* Fordonshistorik — ägarbyten, besiktningar, avställningar, stöld\\n* Skulder & körförbud — utestående skatter, brukandeförbud\\n* Annonshistorik — tidigare försäljningsannonser med prishistorik (användbart vid värdering)"\`
 
 Avsluta ditt svar (före markören) med:
@@ -290,7 +291,13 @@ Håll konversationen rörlig framåt. Mål: gå från okänd besökare → kvali
 
 // Sonnet följer "gissa inte"-instruktioner märkbart bättre än Haiku.
 // För grundningskritiska säljkonversationer är det värt skillnaden.
-const MODEL = 'claude-sonnet-4-6';
+// Sonnet 5 grundar sig märkbart bättre i lång kontext (specerna) än 4.6,
+// och har dessutom kampanjpris ($2/$10 per MTok) t.o.m. 31 aug 2026.
+const MODEL = 'claude-sonnet-5';
+
+// Låg temperature för faktatunga säljkonversationer — minskar risken att
+// modellen "kreativt" fyller i datapunkter som inte finns i speccen.
+const TEMPERATURE = 0.2;
 
 export default async function handler(req) {
   if (req.method !== 'POST') {
@@ -398,6 +405,7 @@ export default async function handler(req) {
     body: JSON.stringify({
       model: MODEL,
       max_tokens: 1024,
+      temperature: TEMPERATURE,
       system: systemBlocks,
       stream: true,
       messages: sanitizedMessages,
