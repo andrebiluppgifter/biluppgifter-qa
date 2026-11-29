@@ -299,6 +299,28 @@
   .footer-note a { color: var(--accent); text-decoration: none; }
   .footer-note a:hover { text-decoration: underline; }
 
+  /* ============ API-VERSION ============ */
+  .ver-switch {
+    display: flex; align-items: center; gap: 2px;
+    background: rgba(255,255,255,0.08); border-radius: 8px; padding: 3px;
+  }
+  .ver-switch .ver-label {
+    color: rgba(255,255,255,0.6); font-size: 11px; font-weight: 600;
+    letter-spacing: 0.4px; padding: 0 6px 0 7px;
+  }
+  .ver-switch button {
+    background: transparent; border: none; color: rgba(255,255,255,0.75);
+    font-family: inherit; font-size: 13px; font-weight: 600;
+    padding: 6px 9px; border-radius: 6px; cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .ver-switch button:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .ver-switch button.on { background: var(--accent); color: #fff; }
+  .ver-note {
+    text-align: center; font-size: 12.5px; color: var(--muted);
+    margin: 6px auto 14px;
+  }
+
   /* ============ MOBILE ============ */
   @media (max-width: 640px) {
     header { padding: 12px 14px; }
@@ -307,6 +329,9 @@
     .brand-text .wordmark { font-size: 18px; }
     .brand-text .sublabel { display: none; }
     header .actions a { padding: 6px 10px; font-size: 12.5px; }
+    .ver-switch .ver-label { display: none; }
+    .ver-switch button { padding: 5px 6px; font-size: 12.5px; }
+    header .actions { gap: 6px; }
     main { padding: 18px 12px 130px; }
     footer { padding: 12px 12px 14px; }
     .composer { padding: 4px 4px 4px 18px; }
@@ -327,6 +352,12 @@
     </div>
   </a>
   <div class="actions">
+    <div class="ver-switch" id="verSwitch" role="group" aria-label="API-version" title="Vilken version av API:t svaren ska bygga på">
+      <span class="ver-label">API</span>
+      <button type="button" data-v="1">v1</button>
+      <button type="button" data-v="2">v2</button>
+      <button type="button" data-v="3">v3</button>
+    </div>
     <a href="https://www.biluppgifter.se" target="_blank">biluppgifter.se</a>
   </div>
 </header>
@@ -486,6 +517,42 @@ async function sendLead(lead, showCard) {
   }
 }
 
+/* ========= API-VERSION (v1/v2/v3) ========= */
+// Vald version skickas som api_version till servern, som hämtar openapi/v{N}.json.
+const API_VERSIONS = [1, 2, 3];
+const DEFAULT_API_VERSION = 3;
+function loadApiVersion() {
+  try {
+    const v = parseInt(localStorage.getItem('bil_api_version'), 10);
+    if (API_VERSIONS.includes(v)) return v;
+  } catch (e) {}
+  return DEFAULT_API_VERSION;
+}
+let apiVersion = loadApiVersion();
+function renderVersionSwitch() {
+  document.querySelectorAll('#verSwitch button').forEach((b) => {
+    const on = Number(b.dataset.v) === apiVersion;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+document.querySelectorAll('#verSwitch button').forEach((b) => {
+  b.addEventListener('click', () => {
+    const v = Number(b.dataset.v);
+    if (v === apiVersion) return;
+    apiVersion = v;
+    try { localStorage.setItem('bil_api_version', String(v)); } catch (e) {}
+    renderVersionSwitch();
+    if (chatEl && chatEl.children.length) {
+      const note = document.createElement('div');
+      note.className = 'ver-note';
+      note.textContent = 'Bytte till API v' + v + '. Nya svar bygger på openapi/v' + v + '.json.';
+      chatEl.appendChild(note);
+    }
+  });
+});
+renderVersionSwitch();
+
 /* === Chat call === */
 async function sendMessage(text, options = {}) {
   if (!options.hideUser) addMessage('user', text);
@@ -499,7 +566,7 @@ async function sendMessage(text, options = {}) {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: state.messages }),
+      body: JSON.stringify({ messages: state.messages, api_version: apiVersion }),
     });
 
     if (!response.ok) {
