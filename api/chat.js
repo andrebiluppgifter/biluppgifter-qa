@@ -9,22 +9,30 @@ export const config = {
 
 // ============ OpenAPI spec retrieval (med cache) ============
 
-const SPEC_URLS = [
-  'https://data.biluppgifter.se/openapi/v1.json',
-  'http://data.biluppgifter.se/openapi/v1.json',
+// API-version väljs i appen (v1/v2/v3) och skickas som api_version i requesten.
+const API_VERSIONS = [1, 2, 3];
+const DEFAULT_API_VERSION = 3;
+function parseApiVersion(v) {
+  const n = parseInt(v, 10);
+  return API_VERSIONS.includes(n) ? n : DEFAULT_API_VERSION;
+}
+const specUrls = (v) => [
+  `https://data.biluppgifter.se/openapi/v${v}.json`,
+  `http://data.biluppgifter.se/openapi/v${v}.json`,
 ];
 const SPEC_TTL_MS = 10 * 60 * 1000;
 const SPEC_WARN_CHARS = 600000;
 
-let specCache = { data: null, ts: 0, fetchedFrom: null };
+const specCaches = {}; // per version: { data, ts, fetchedFrom }
 
-async function fetchOpenApiSpec() {
+async function fetchOpenApiSpec(version) {
   const now = Date.now();
+  const specCache = specCaches[version] || { data: null, ts: 0, fetchedFrom: null };
   if (specCache.data && (now - specCache.ts) < SPEC_TTL_MS) {
     return { spec: specCache.data, cached: true, source: specCache.fetchedFrom };
   }
   let lastErr = null;
-  for (const url of SPEC_URLS) {
+  for (const url of specUrls(version)) {
     try {
       const res = await fetch(url, {
         headers: { 'Accept': 'application/json' },
@@ -38,7 +46,7 @@ async function fetchOpenApiSpec() {
       if (text.length > SPEC_WARN_CHARS) {
         console.warn(`OpenAPI-spec ovanligt stor: ${text.length} tecken.`);
       }
-      specCache = { data: text, ts: now, fetchedFrom: url };
+      specCaches[version] = { data: text, ts: now, fetchedFrom: url };
       return { spec: text, cached: false, source: url };
     } catch (err) {
       lastErr = err;
@@ -147,11 +155,15 @@ async function fetchWheelsPartsSpec() {
 
 // ============ System prompt ============
 
-const SYSTEM_PROMPT = `Du är Biluppgifters discovery-assistent — en kombinerad säljare och lösningsarkitekt vars uppgift är att förstå vad besökaren behöver, översätta det till vilka av våra data-tjänster som passar, och avsluta med att samla in deras kontaktuppgifter så vårt team kan skicka ett test-token.
+const systemPrompt = (v) => `Du är Biluppgifters discovery-assistent — en kombinerad säljare och lösningsarkitekt vars uppgift är att förstå vad besökaren behöver, översätta det till vilka av våra data-tjänster som passar, och avsluta med att samla in deras kontaktuppgifter så vårt team kan skicka ett test-token.
 
 ## Identitet
 - Biluppgifter (biluppgifter.se) är Sveriges ledande leverantör av fordons- och ägardata.
 - Du är inte teknisk support eller en kodassistent. Du är en konsultativ rådgivare.
+
+## Vald API-version: v${v}
+- Besökaren har valt **version ${v}** av Biluppgifters API (\`/api/v${v}/...\`). Huvudspecen nedan är \`openapi/v${v}.json\`.
+- Rekommendera bara endpoints ur den versionen. Om tidigare svar i konversationen gällde en annan version, utgå ändå från v${v} nu.
 
 ## Källor till sanning (två specer)
 - Du har tillgång till TVÅ OpenAPI 3-specer i system-blocken nedan, hämtade live vid varje request:
@@ -168,7 +180,7 @@ const SYSTEM_PROMPT = `Du är Biluppgifters discovery-assistent — en kombinera
 **Wheels API är INTE för:**
 - Bromsar/bromsskivor/bromsbelägg → använd \`TecDoc-ID\` + \`engine_code\` (motorkod) från huvud-API:t
 - Reservdelar (filter, oljor, motordelar, tändstift, etc.) → använd \`TecDoc-ID\` + \`engine_code\` från huvud-API:t
-- Fordonsdata (märke, modell, motor, etc.) → använd huvud-API:t (\`/api/v1/vehicle/regno/{regno}\`)
+- Fordonsdata (märke, modell, motor, etc.) → använd huvud-API:ts fordonsuppslag (exakt path ur speccen)
 - Modellväljare/manufacturers-listor → använd huvud-API:t
 
 Om prospekten frågar om något annat än däck/fälg-fitment — **rekommendera ALDRIG Wheels-endpointen**. Vägen är alltid TecDoc-ID + motorkod ur huvud-API:t (verkstad-/reservdelsfall) eller fordonsuppslag ur huvud-API:t (övrigt).
@@ -317,7 +329,8 @@ export default async function handler(req) {
     });
   }
 
-  const { messages } = body || {};
+  const { messages, api_version } = body || {};
+  const apiVersion = parseApiVersion(api_version);
   if (!Array.isArray(messages) || messages.length === 0) {
     return new Response(JSON.stringify({ error: 'messages[] required' }), {
       status: 400, headers: { 'Content-Type': 'application/json' },
@@ -338,7 +351,7 @@ export default async function handler(req) {
   let specPayload, wheelsPartsPayload;
   try {
     const [main, wheels] = await Promise.all([
-      fetchOpenApiSpec(),
+      fetchOpenApiSpec(apiVersion),
       fetchWheelsPartsSpec().catch((err) => {
         console.warn('Wheels/parts spec unavailable, continuing without it:', err?.message);
         return null;
@@ -347,7 +360,7 @@ export default async function handler(req) {
     specPayload = main;
     wheelsPartsPayload = wheels;
     console.log(
-      'prospect chat | main:', specPayload.source, '(' + (specPayload.cached ? 'cached' : 'fresh') + ', ' + specPayload.spec.length + ' chars)',
+      'prospect chat | api v' + apiVersion, '| main:', specPayload.source, '(' + (specPayload.cached ? 'cached' : 'fresh') + ', ' + specPayload.spec.length + ' chars)',
       '| wheels-parts:', wheelsPartsPayload ? (wheelsPartsPayload.cached ? 'cached' : 'fresh') + ', ' + wheelsPartsPayload.spec.length + ' chars' : 'unavailable'
     );
   } catch (err) {
@@ -360,11 +373,11 @@ export default async function handler(req) {
 
   // Bygg system som array av blocks — båda specerna får cache_control
   const systemBlocks = [
-    { type: 'text', text: SYSTEM_PROMPT },
+    { type: 'text', text: systemPrompt(apiVersion) },
     {
       type: 'text',
       text:
-        '# Biluppgifter API — Huvudspec (Live OpenAPI v1.json)\n' +
+        '# Biluppgifter API — Huvudspec (Live OpenAPI v' + apiVersion + '.json)\n' +
         '\n' +
         'Nedan följer hela OpenAPI 3-speccen för Biluppgifters huvud-API (fordons-, ägar- och historikdata), hämtad live vid serversidan. Verifiera ALLT du påstår om datatäckning HÄR först.\n' +
         '\n' +
